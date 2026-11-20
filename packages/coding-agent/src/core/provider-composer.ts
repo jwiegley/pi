@@ -275,6 +275,7 @@ function applyModelOverride(model: Model<Api>, override: ModelsJsonModelOverride
 		...model,
 		...sharedOverride(model, override),
 		reasoning: override.reasoning ?? model.reasoning,
+		defaultThinkingLevel: override.defaultThinkingLevel ?? model.defaultThinkingLevel,
 		thinkingLevelMap: override.thinkingLevelMap
 			? { ...model.thinkingLevelMap, ...override.thinkingLevelMap }
 			: model.thinkingLevelMap,
@@ -323,6 +324,7 @@ function modelFromJson(
 		...sharedDefinitionFields(providerId, definition, baseUrl),
 		api: api as Api,
 		reasoning: definition.reasoning ?? false,
+		defaultThinkingLevel: definition.defaultThinkingLevel,
 		thinkingLevelMap: definition.thinkingLevelMap,
 		promptCache: definition.promptCache,
 		contextWindow: definition.contextWindow ?? 128000,
@@ -488,13 +490,14 @@ function applyModelsJson(
 		!config.baseUrl &&
 		!config.headers &&
 		!config.compat &&
+		!config.transport &&
 		!hasOverrides &&
 		!config.apiKey &&
 		!config.oauth &&
 		config.authHeader === undefined
 	) {
 		throw new Error(
-			`Provider ${providerId}: must specify "baseUrl", "headers", "compat", "modelOverrides", "imageModelOverrides", "classifierModelOverrides", or "models".`,
+			`Provider ${providerId}: must specify "baseUrl", "headers", "compat", "transport", "modelOverrides", "imageModelOverrides", "classifierModelOverrides", or "models".`,
 		);
 	}
 

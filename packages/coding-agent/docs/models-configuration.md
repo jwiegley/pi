@@ -20,6 +20,9 @@ Each key under `providers` is a provider ID. A built-in provider ID changes that
 | `headers` | object |  | Request headers. Values resolve like apiKey. |
 | `compat` | [object](#compatibility) |  | Provider and model compatibility overrides. |
 | `authHeader` | boolean | `false` | Whether to send the resolved API key as Authorization: Bearer. |
+| `transport` | object |  | Timeouts for this provider's requests only. |
+| `transport.requestTimeoutMs` | integer |  | Request timeout in milliseconds. Takes precedence over retry.provider.timeoutMs and httpIdleTimeoutMs, but not over a per-call timeout. |
+| `transport.idleTimeoutMs` | integer |  | HTTP idle timeout in milliseconds; 0 disables it. Applies only where the API adapter uses Pi's fetch: Bedrock and WebSocket transports ignore it. |
 | `models` | [`object[]`](#models) |  |  |
 | `modelOverrides` | [object](#model-overrides) |  |  |
 | `imageModelOverrides` | [object](#image-model-overrides) |  |  |
@@ -56,6 +59,7 @@ The provider `api` applies to chat models. Image and decision models set `api` t
 | `cost.tiers[].cacheWrite` | number |  | Required. Cache-write cost in USD per million tokens. |
 | `headers` | object |  | Request headers. Values resolve like apiKey. |
 | `reasoning` | boolean | `false` | Whether the model supports thinking. |
+| `defaultThinkingLevel` | `"off"` |  | Thinking level to start with when no explicit, session, per-model, or global level applies, including after a switch from a model without thinking. Only "off" is accepted. |
 | `thinkingLevelMap` | object |  | Provider value sent for each thinking level. A string is sent to the provider; null hides the level. Levels left out use the provider's default value for off through high; xhigh and max are opt-in and only offered when mapped to a string. |
 | `promptCache` | object |  | Best-effort prompt cache lifetime in seconds for the short and long retention tiers. Pi warms only tiers with a known lifetime. |
 | `contextWindow` | number | `128000` | Context window in tokens. |
@@ -125,6 +129,7 @@ Each `modelOverrides` key is the ID of a built-in or extension chat model. Unkno
 |---|---|---|---|
 | `name` | string |  | Display name, also matched by --model patterns. |
 | `reasoning` | boolean |  | Whether the model supports thinking. |
+| `defaultThinkingLevel` | `"off"` |  | Thinking level to start with when no explicit, session, per-model, or global level applies, including after a switch from a model without thinking. Only "off" is accepted. |
 | `thinkingLevelMap` | object |  | Provider value sent for each thinking level. A string is sent to the provider; null hides the level. Levels left out use the provider's default value for off through high; xhigh and max are opt-in and only offered when mapped to a string. |
 | `input` | `("text" \| "image")[]` |  |  |
 | `inputLimits` | [object](#input-limits) |  |  |

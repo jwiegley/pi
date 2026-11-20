@@ -47,6 +47,30 @@ const ModelFieldDescriptions = {
 	maxTokens: "Maximum output tokens.",
 	output: 'Output modalities. Must include "image"; "text" means the model can also return text.',
 } as const;
+const ProviderTransportSchema = Type.Object(
+	{
+		requestTimeoutMs: Type.Optional(
+			Type.Integer({
+				minimum: 1,
+				maximum: 2147483647,
+				description:
+					"Request timeout in milliseconds. Takes precedence over retry.provider.timeoutMs and httpIdleTimeoutMs, but not over a per-call timeout.",
+			}),
+		),
+		idleTimeoutMs: Type.Optional(
+			Type.Integer({
+				minimum: 0,
+				maximum: 2147483647,
+				description:
+					"HTTP idle timeout in milliseconds; 0 disables it. Applies only where the API adapter uses Pi's fetch: Bedrock and WebSocket transports ignore it.",
+			}),
+		),
+	},
+	{ description: "Timeouts for this provider's requests only." },
+);
+/** Describes defaultThinkingLevel in models entries and modelOverrides entries. */
+const DefaultThinkingLevelDescription =
+	'Thinking level to start with when no explicit, session, per-model, or global level applies, including after a switch from a model without thinking. Only "off" is accepted.';
 
 /** An image model's output modalities, with the default a models entry fills in. */
 function modelOutputSchema(defaultValue?: ["image"]) {
@@ -87,6 +111,7 @@ const ChatModelDefinitionSchema = Type.Object({
 	api: Type.Optional(Type.String({ minLength: 1, description: "Overrides the provider api." })),
 	...ModelDefinitionFields,
 	reasoning: Type.Optional(Type.Boolean({ default: false, description: ModelFieldDescriptions.reasoning })),
+	defaultThinkingLevel: Type.Optional(Type.Literal("off", { description: DefaultThinkingLevelDescription })),
 	thinkingLevelMap: Type.Optional(ThinkingLevelMapSchema),
 	promptCache: Type.Optional(ModelPromptCacheSchema),
 	contextWindow: Type.Optional(
@@ -135,6 +160,7 @@ const ModelOverrideFields = {
 const ModelOverrideSchema = Type.Object({
 	name: ModelOverrideFields.name,
 	reasoning: Type.Optional(Type.Boolean({ description: ModelFieldDescriptions.reasoning })),
+	defaultThinkingLevel: Type.Optional(Type.Literal("off", { description: DefaultThinkingLevelDescription })),
 	thinkingLevelMap: Type.Optional(ThinkingLevelMapSchema),
 	input: ModelOverrideFields.input,
 	inputLimits: ModelOverrideFields.inputLimits,
@@ -188,6 +214,7 @@ const ProviderFields = {
 	authHeader: Type.Optional(
 		Type.Boolean({ default: false, description: "Whether to send the resolved API key as Authorization: Bearer." }),
 	),
+	transport: Type.Optional(ProviderTransportSchema),
 };
 
 const ProviderConfigSchema = Type.Object({
