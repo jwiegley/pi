@@ -190,6 +190,19 @@ function renderToolRemovalNotice(names: readonly string[]): string {
 	return `The following tools are no longer available. Do not call them:\n${names.map((name) => `- ${name}`).join("\n")}`;
 }
 
+// Responses accepts a function_call name only when it matches this pattern.
+const RESPONSES_FUNCTION_NAME = /^[a-zA-Z0-9_-]{1,128}$/;
+
+/**
+ * Keep a replayed call's name when Responses accepts it. A model can return a
+ * call whose name is not a tool name at all (GLM has put a whole shell command
+ * there). Pi answered that call "not found", but replaying the name verbatim
+ * makes every later request fail. The call_id still pairs it with that result.
+ */
+function replayedFunctionName(name: string): string {
+	return RESPONSES_FUNCTION_NAME.test(name) ? name : `invalid_tool_name_${shortHash(name)}`;
+}
+
 /** Render input items for replay, as used by Codex WebSocket continuation. Use `prepareResponsesPrompt` to build a request. */
 export function convertResponsesMessages<TApi extends Api>(
 	model: Model<TApi>,
@@ -435,6 +448,7 @@ function renderResponsesTranscript<TApi extends Api>(
 						output.push({
 							type: "function_call",
 							...replayedCall,
+							name: replayedFunctionName(toolCall.name),
 							arguments: JSON.stringify(toolCall.arguments),
 						});
 					}
