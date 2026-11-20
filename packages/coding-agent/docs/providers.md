@@ -87,6 +87,8 @@ To use a secret manager without writing the resolved key to disk, set a provider
 
 Pi runs the command when the key is first needed and caches its standard output for the process lifetime. Empty output, a timeout, or a nonzero exit leaves the key unresolved: `/login` shows the provider as `stored key did not resolve`. To retry, for example after signing in to the secret manager, enter the same `!command` again in `/login`, or restart Pi.
 
+A stored `key` can also name environment variables as `$NAME` or `${NAME}`; write `$$` for a literal `$` and `$!` for a literal `!`. `/login` and `pi auth login --api-key` store the key you enter escaped this way, so it is never expanded or run as a command.
+
 ## Provider Specific Config
 
 The providers below have additional setup, need additional settings, or can use credentials supplied by their platform.
