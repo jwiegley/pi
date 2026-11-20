@@ -1,3 +1,4 @@
+import { availableParallelism } from "node:os";
 import { configDefaults, defineConfig, mergeConfig } from "vitest/config";
 import { fileURLToPath } from "node:url";
 import baseConfig, { isolatedTestFiles, SHARED_WORKER_SETUP, workspaceSourcePaths } from "../../vitest.base.ts";
@@ -17,6 +18,8 @@ export const shared = mergeConfig(
 			globals: true,
 			environment: "node",
 			testTimeout: 30000,
+			// Integration tests spawn extra processes and stream large histories; avoid starving them.
+			maxWorkers: Math.min(16, availableParallelism()),
 			// Tests run offline by default; opt in with allowNetwork() from test/test-network-env.ts.
 			env: { PI_OFFLINE: "1" },
 			unstubEnvs: true,
