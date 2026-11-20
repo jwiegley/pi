@@ -15,7 +15,7 @@ Add `"$schema": "https://pi.dev/schemas/settings.schema.json"` to `settings.json
 | `defaultThinkingLevel` | `"off" \| "minimal" \| "low" \| "medium" \| "high" \| "xhigh" \| "max"` | `"medium"` | Startup thinking level. |
 | `modelThinkingLevels` | object | None | Per-model startup thinking levels keyed by exact `provider/modelId`. |
 | `thinkingBudgets` | object | Built-in budgets | Token budgets for `minimal`, `low`, `medium`, and `high` thinking levels. |
-| `enabledModels` | `string[]` | All available models | Model patterns used for startup selection and model cycling. Uses the same format as `--models`. |
+| `enabledModels` | `string[]` | All available models | Exact `provider/model` identities selected for startup selection and model cycling. |
 | `hideThinkingBlock` | boolean | `false` | Hide thinking blocks in the transcript. |
 | `notices.cacheMisses` | boolean | `false` | Show a notice when a response re-bills a significant part of the prompt cache, such as after a model switch or an idle gap. |
 | `notices.cacheWarming` | boolean | `false` | Show the cost of cache warming requests. |
@@ -26,6 +26,8 @@ Add `"$schema": "https://pi.dev/schemas/settings.schema.json"` to `settings.json
 Cache warming runs only when the model declares a cache lifetime and Pi estimates at least $0.05 in avoided cache-miss cost. Refresh usage counts toward session totals but does not enter model context. `/session` shows the next decision; extensions can override it with `cache_warming_decision`. See [Prompt Cache Lifetimes](models.md#prompt-cache-lifetimes).
 
 See [Choose a Model](models.md) for model selection and thinking controls.
+
+`enabledModels` is an explicit allowlist, for example `["anthropic/claude-sonnet-4-5", "openai-codex/gpt-6.1-sol"]`. Provider globs and fuzzy names are not expanded; models discovered later remain outside the scope until selected with `/scoped-models`. The `--models` CLI option continues to accept patterns for one process.
 
 ## Interaction
 
