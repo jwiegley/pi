@@ -177,6 +177,8 @@ export type {
 	SetModelHandler,
 	SetThinkingLevelHandler,
 	SystemPromptModel,
+	TaskTurnHandle,
+	TaskTurnResult,
 	TerminalInputHandler,
 	ThinkingLevelSelectEvent,
 	ToolAnnotations,
