@@ -80,7 +80,7 @@ import {
 	CACHE_TTL_MS,
 	type CacheMiss,
 	collectCacheMisses,
-	computeCacheWaste,
+	createCacheWasteAccumulator,
 	detectCacheMiss,
 } from "../../core/cache-stats.ts";
 import { formatCacheWarmingStatus, formatCacheWarmingUsage } from "../../core/cache-warmer.ts";
@@ -123,6 +123,8 @@ import {
 	MissingSessionCwdError,
 } from "../../core/session-cwd.ts";
 import {
+	buildSessionTreePage,
+	removeSessionFiles,
 	type SessionEntry,
 	SessionManager,
 	sessionEntryToContextMessages,
@@ -134,7 +136,7 @@ import { getSourcePackageKey, type SourceInfo } from "../../core/source-info.ts"
 import { withBuiltInRenderers } from "../../core/tools/renderers/index.ts";
 import type { TruncationResult } from "../../core/tools/truncate.ts";
 import { hasTrustRequiringProjectResources, ProjectTrustStore } from "../../core/trust-manager.ts";
-import { getUsageCostBreakdown } from "../../core/usage-totals.ts";
+import { createUsageCostBreakdownAccumulator } from "../../core/usage-totals.ts";
 import { addMcpServerConfig } from "../../extensions/mcp/config.ts";
 import { getChangelogPath, getNewEntries, normalizeChangelogLinks, parseChangelog } from "../../utils/changelog.ts";
 import { copyToClipboard, readClipboardFilePaths, readClipboardText } from "../../utils/clipboard.ts";
@@ -194,7 +196,7 @@ import {
 import { ThemedText } from "./components/themed-text.ts";
 import { ThinkingSelectorComponent } from "./components/thinking-selector.ts";
 import { ToolExecutionComponent } from "./components/tool-execution.ts";
-import { TreeSelectorComponent } from "./components/tree-selector.ts";
+import { getSessionEntryCopyText, TreeSelectorComponent } from "./components/tree-selector.ts";
 import { TrustSelectorComponent } from "./components/trust-selector.ts";
 import { UserMessageComponent } from "./components/user-message.ts";
 import { UserMessageSelectorComponent } from "./components/user-message-selector.ts";
@@ -315,6 +317,10 @@ function isUsageSessionEntry(item: RenderSessionItem): item is Extract<SessionEn
 // EPIPE: writes after the reader closed. On Windows this is how a dead console host (conhost,
 // OpenConsole) shows up: no signal is sent, every later write fails and input stops.
 const DEAD_TERMINAL_ERROR_CODES = new Set(["EIO", "EPIPE", "ENOTCONN", "ENOTTY"]);
+const MAX_RENDERED_SESSION_ENTRIES = 128;
+const RENDERED_SESSION_TRUNCATION_NOTICE = `History truncated: showing the most recent ${MAX_RENDERED_SESSION_ENTRIES} session entries; older entries are omitted.`;
+const CACHE_MISS_HISTORY_ENTRIES = 4096;
+const NAVIGATION_SELECTOR_ENTRY_LIMIT = 128;
 
 function isDeadTerminalError(error: unknown): boolean {
 	if (!error || typeof error !== "object" || !("code" in error)) {
@@ -762,7 +768,11 @@ export class InteractiveMode {
 			);
 		}
 		this.runtimeHost.setBeforeSessionInvalidate(() => {
-			this.resetExtensionUI();
+			try {
+				this.resetExtensionUI();
+			} finally {
+				this.footer.detachSession();
+			}
 		});
 		this.runtimeHost.setRebindSession(async () => {
 			await this.rebindCurrentSession({ renderBeforeBind: true });
@@ -1493,7 +1503,7 @@ export class InteractiveMode {
 	 */
 	private getChangelogForDisplay(): string | undefined {
 		// Skip changelog for resumed/continued sessions (already have messages)
-		if (this.session.state.messages.length > 0) {
+		if (this.session.messageCount > 0) {
 			return undefined;
 		}
 
@@ -1523,7 +1533,7 @@ export class InteractiveMode {
 
 	private getExtensionChangelogUpdates(): ExtensionChangelogUpdate[] {
 		// Skip changelog for resumed/continued sessions (already have messages)
-		if (this.session.state.messages.length > 0) {
+		if (this.session.messageCount > 0) {
 			return [];
 		}
 
@@ -2293,7 +2303,7 @@ export class InteractiveMode {
 			this.renderer.setCopyOnSelect(this.settingsManager.getFullscreenCopyOnSelect());
 			this.renderer.setWheelScrollLines(this.settingsManager.getFullscreenWheelScrollLines());
 		}
-		this.footer.setSession(this.session);
+		this.footer.bindSession(this.session);
 		this.footer.setAutoCompactEnabled(this.session.autoCompactionEnabled);
 		this.footerDataProvider.setCwd(this.sessionManager.getCwd());
 		this.hideThinkingBlock = this.settingsManager.getHideThinkingBlock();
@@ -3328,9 +3338,9 @@ export class InteractiveMode {
 					const now = Date.now();
 					if (now - this.lastEscapeTime < 500) {
 						if (action === "tree") {
-							this.showTreeSelector();
+							void this.showTreeSelector();
 						} else {
-							this.showUserMessageSelector();
+							void this.showUserMessageSelector();
 						}
 						this.lastEscapeTime = 0;
 					} else {
@@ -3361,8 +3371,8 @@ export class InteractiveMode {
 		this.defaultEditor.onAction("app.message.followUp", () => this.handleFollowUp());
 		this.defaultEditor.onAction("app.message.dequeue", () => this.handleDequeue());
 		this.defaultEditor.onAction("app.session.new", () => this.handleClearCommand());
-		this.defaultEditor.onAction("app.session.tree", () => this.showTreeSelector());
-		this.defaultEditor.onAction("app.session.fork", () => this.showUserMessageSelector());
+		this.defaultEditor.onAction("app.session.tree", () => void this.showTreeSelector());
+		this.defaultEditor.onAction("app.session.fork", () => void this.showUserMessageSelector());
 		this.defaultEditor.onAction("app.session.resume", () => this.showSessionSelector());
 
 		this.defaultEditor.onChange = (text: string) => {
@@ -3501,7 +3511,7 @@ export class InteractiveMode {
 				return;
 			}
 			if (text === "/session") {
-				this.handleSessionCommand();
+				await this.handleSessionCommand();
 				this.editor.setText("");
 				return;
 			}
@@ -3516,7 +3526,7 @@ export class InteractiveMode {
 				return;
 			}
 			if (text === "/fork") {
-				this.showUserMessageSelector();
+				await this.showUserMessageSelector();
 				this.editor.setText("");
 				return;
 			}
@@ -3526,7 +3536,7 @@ export class InteractiveMode {
 				return;
 			}
 			if (text === "/tree") {
-				this.showTreeSelector();
+				await this.showTreeSelector();
 				this.editor.setText("");
 				return;
 			}
@@ -3699,11 +3709,19 @@ export class InteractiveMode {
 			case "entry_appended":
 				if (this.entriesRenderedByBoundaryCompaction.delete(event.entry.id)) break;
 				if (event.entry.type === "custom") {
-					this.addCustomEntryToChat(event.entry);
+					if (this.isRenderedHistoryTruncated()) this.rebuildChatFromMessages();
+					else this.addCustomEntryToChat(event.entry);
 					this.ui.requestRender();
 				} else if (event.entry.type === "usage") {
-					// Every usage entry changes the footer's totals; only cache warming has a transcript notice.
-					if (event.entry.kind === "cache_warm") this.addCacheWarmingUsage(event.entry);
+					// Every usage entry changes the footer totals; only cache warming has a transcript notice.
+					if (event.entry.kind === "cache_warm") {
+						// Only a warm that adds a line can grow a truncated chat; idle warms (every few minutes for up to
+						// 30) mostly extend the last "Cache warmed" line, and need no rebuild of the bounded view.
+						const addsLine =
+							this.settingsManager.getNotices().cacheWarming && !this.extendsCacheWarmingNotice(event.entry);
+						if (addsLine && this.isRenderedHistoryTruncated()) this.rebuildChatFromMessages();
+						else this.addCacheWarmingUsage(event.entry);
+					}
 					this.ui.requestRender();
 				} else if (event.entry.type === "custom_message" && event.entry.display) {
 					this.addMessageToChat(
@@ -3917,6 +3935,7 @@ export class InteractiveMode {
 					this.streamingMessage = undefined;
 				}
 				this.pendingTools.clear();
+				if (this.isRenderedHistoryTruncated()) this.rebuildChatFromMessages();
 
 				this.ui.requestRender();
 				break;
@@ -3964,13 +3983,20 @@ export class InteractiveMode {
 						this.showStatus("Auto-compaction cancelled");
 					}
 				} else if (event.result) {
-					const entries = this.sessionManager.buildContextEntries();
-					if (entries[0]?.type !== "compaction") {
+					const truncated = this.isRenderedHistoryTruncated();
+					const entries = truncated
+						? this.getRecentRenderableSessionEntries().slice(-(MAX_RENDERED_SESSION_ENTRIES - 1))
+						: this.sessionManager.buildContextEntries();
+					if (!truncated && entries[0]?.type !== "compaction") {
 						throw new Error("Completed compaction is missing from the session context");
 					}
 					this.chatContainer.clear();
+					if (truncated) {
+						this.chatContainer.addChild(new Text(theme.fg("warning", RENDERED_SESSION_TRUNCATION_NOTICE), 1, 0));
+						this.chatContainer.addChild(new Spacer(1));
+					}
 					// The latest compaction is prepended for model context; append it below at its chronological position.
-					this.renderSessionEntries(entries.slice(1));
+					this.renderSessionEntries(truncated ? entries : entries.slice(1));
 					this.addMessageToChat(
 						createCompactionSummaryMessage(
 							event.result.summary,
@@ -4289,10 +4315,13 @@ export class InteractiveMode {
 	): void {
 		this.pendingTools.clear();
 		const renderedPendingTools = new Map<string, ToolExecutionComponent>();
-		// Cache misses are not persisted, unlike successful cache-warming usage.
-		// Re-derive them and inject them after the assistant messages that paid for them.
+		// Cache-miss notices are not persisted; re-derive them from the active
+		// context and re-inject them after the assistant messages that paid for them.
 		const cacheMisses = this.settingsManager.getNotices().cacheMisses
-			? collectCacheMisses(this.sessionManager.getEntries(), this.session.modelRuntime)
+			? collectCacheMisses(
+					this.sessionManager.getRecentActiveEntries({ limit: CACHE_MISS_HISTORY_ENTRIES }),
+					this.session.modelRuntime,
+				)
 			: new Map<AssistantMessage, CacheMiss>();
 
 		if (options.updateFooter) {
@@ -4415,11 +4444,21 @@ export class InteractiveMode {
 		this.renderSessionItems(items, messageMeta, options);
 	}
 
+	/** Whether `entry` continues the run of back-to-back warms that the chat's last line shows. */
+	private extendsCacheWarmingNotice(entry: UsageEntry): boolean {
+		const previous = this.cacheWarmingNotice;
+		return (
+			previous !== undefined &&
+			this.chatContainer.children.at(-1) === previous.component &&
+			previous.note === entry.note
+		);
+	}
+
 	private addCacheWarmingUsage(entry: UsageEntry): void {
 		if (!this.settingsManager.getNotices().cacheWarming) return;
 		// Back-to-back warms collapse into one line with the cumulative cost.
 		const previous = this.cacheWarmingNotice;
-		if (previous && this.chatContainer.children.at(-1) === previous.component && previous.note === entry.note) {
+		if (previous && this.extendsCacheWarmingNotice(entry)) {
 			previous.total.cost += entry.usage.cost.total;
 			previous.component.invalidate();
 			return;
@@ -4457,14 +4496,10 @@ export class InteractiveMode {
 		// Providers report a withheld block again on every later request that replays it, so only
 		// a count above the previous response's means new losses. message_end reaches the UI before
 		// the current message is persisted, so the branch's last assistant message is the previous response.
-		const branch = this.sessionManager.getBranch();
-		for (let i = branch.length - 1; i >= 0; i--) {
-			const entry = branch[i];
-			if (entry.type === "message" && entry.message.role === "assistant") {
-				const previous = getDroppedReasoning(entry.message);
-				if (previous?.diagnostic === dropped.diagnostic && dropped.count <= previous.count) return;
-				break;
-			}
+		const entry = this.sessionManager.getLatestMessage("assistant", { scope: "active" });
+		if (entry?.type === "message" && entry.message.role === "assistant") {
+			const previous = getDroppedReasoning(entry.message);
+			if (previous?.diagnostic === dropped.diagnostic && dropped.count <= previous.count) return;
 		}
 
 		const { provider, noun: nouns } = dropped.diagnostic;
@@ -4489,7 +4524,11 @@ export class InteractiveMode {
 		if (!this.settingsManager.getNotices().cacheMisses) return;
 
 		// Entries don't contain `message` yet: message_end fires before persistence.
-		const miss = detectCacheMiss(this.sessionManager.getEntries(), message, this.session.modelRuntime);
+		const miss = detectCacheMiss(
+			this.sessionManager.getRecentActiveEntries({ limit: CACHE_MISS_HISTORY_ENTRIES }),
+			message,
+			this.session.modelRuntime,
+		);
 		if (miss) this.addCacheMissNotice(miss);
 	}
 
@@ -4509,16 +4548,14 @@ export class InteractiveMode {
 	}
 
 	renderInitialMessages(): void {
-		const entries = this.sessionManager.buildContextEntries();
-		this.renderSessionEntries(entries, {
+		this.renderRenderableSessionEntries({
 			updateFooter: true,
 			populateHistory: true,
 		});
 		this.renderProjectTrustWarningIfNeeded();
 
 		// Show compaction info if session was compacted
-		const allEntries = this.sessionManager.getEntries();
-		const compactionCount = allEntries.filter((e) => e.type === "compaction").length;
+		const compactionCount = this.sessionManager.getHistorySummary().compactionCount;
 		if (compactionCount > 0) {
 			const times = compactionCount === 1 ? "1 time" : `${compactionCount} times`;
 			this.showStatus(`Session compacted ${times}`);
@@ -4562,7 +4599,36 @@ export class InteractiveMode {
 
 	private rebuildChatFromMessages(): void {
 		this.chatContainer.clear();
-		this.renderSessionEntries(this.sessionManager.buildContextEntries());
+		this.renderRenderableSessionEntries();
+	}
+
+	private isRenderedHistoryTruncated(): boolean {
+		const activeEntries =
+			this.sessionManager.getHistoryMetrics()?.session_active_entries ??
+			this.sessionManager.buildContextEntries().length;
+		return activeEntries > MAX_RENDERED_SESSION_ENTRIES;
+	}
+
+	private getRecentRenderableSessionEntries(): SessionEntry[] {
+		const entries = this.sessionManager.getRecentActiveEntries({ limit: MAX_RENDERED_SESSION_ENTRIES + 1 });
+		// Context order moves the latest compaction before its retained entries. The extra raw-ancestry
+		// record lets us remove that compaction without shortening the requested context tail.
+		for (let index = entries.length - 1; index >= 0; index--) {
+			if (entries[index]?.type !== "compaction") continue;
+			entries.splice(index, 1);
+			break;
+		}
+		return entries.slice(-MAX_RENDERED_SESSION_ENTRIES);
+	}
+
+	private renderRenderableSessionEntries(options: { updateFooter?: boolean; populateHistory?: boolean } = {}): void {
+		const truncated = this.isRenderedHistoryTruncated();
+		if (truncated) {
+			this.chatContainer.addChild(new Text(theme.fg("warning", RENDERED_SESSION_TRUNCATION_NOTICE), 1, 0));
+			this.chatContainer.addChild(new Spacer(1));
+		}
+		const entries = truncated ? this.getRecentRenderableSessionEntries() : this.sessionManager.buildContextEntries();
+		this.renderSessionEntries(entries, options);
 	}
 
 	// =========================================================================
@@ -5836,19 +5902,43 @@ export class InteractiveMode {
 		});
 	}
 
-	private showUserMessageSelector(): void {
-		const userMessages = this.session.getUserMessagesForForking();
+	private async showUserMessageSelector(): Promise<void> {
+		try {
+			await this.openUserMessageSelector();
+		} catch (error) {
+			this.showError(error instanceof Error ? error.message : String(error));
+		}
+	}
+
+	private async openUserMessageSelector(): Promise<void> {
+		const page = await this.session.getUserMessagesForForkingPage({
+			direction: "reverse",
+			limit: NAVIGATION_SELECTOR_ENTRY_LIMIT,
+		});
+		const userMessages = page.messages;
 
 		if (userMessages.length === 0) {
-			this.showStatus("No messages to fork from");
+			this.showStatus(
+				page.nextOrdinal === null
+					? "No messages to fork from"
+					: "No non-empty user messages in the recent fork window; older messages are omitted",
+			);
 			return;
 		}
 
 		const initialSelectedId = userMessages[userMessages.length - 1]?.entryId;
+		const truncationNotice =
+			page.nextOrdinal === null
+				? undefined
+				: `Showing the most recent ${userMessages.length} user messages; older messages are omitted.`;
 
 		this.showSelector((done) => {
 			const selector = new UserMessageSelectorComponent(
-				userMessages.map((m) => ({ id: m.entryId, text: m.text })),
+				userMessages.map((message) => ({
+					id: message.entryId,
+					text: message.text,
+					textTruncated: message.textTruncated,
+				})),
 				async (entryId) => {
 					done();
 					try {
@@ -5869,6 +5959,7 @@ export class InteractiveMode {
 					this.ui.requestRender();
 				},
 				initialSelectedId,
+				truncationNotice,
 			);
 			return { component: selector, focus: selector.getMessageList() };
 		});
@@ -5895,10 +5986,30 @@ export class InteractiveMode {
 		}
 	}
 
-	private showTreeSelector(initialSelectedId?: string): void {
-		const tree = this.sessionManager.getTree();
+	private async showTreeSelector(initialSelectedId?: string): Promise<void> {
+		try {
+			await this.openTreeSelector(initialSelectedId);
+		} catch (error) {
+			this.showError(error instanceof Error ? error.message : String(error));
+		}
+	}
+
+	private async openTreeSelector(initialSelectedId?: string): Promise<void> {
 		const realLeafId = this.sessionManager.getLeafId();
 		const initialFilterMode = this.settingsManager.getTreeFilterMode();
+		const historySummary = this.sessionManager.getHistorySummary();
+		const anchorId = initialSelectedId ?? realLeafId;
+		const anchor = anchorId ? this.sessionManager.getEntryMetadata(anchorId) : undefined;
+		let page = await this.sessionManager.getTreePage({
+			...(anchor && anchor.ordinal < Number.MAX_SAFE_INTEGER ? { beforeOrdinal: anchor.ordinal + 1 } : {}),
+			direction: "reverse",
+			limit: NAVIGATION_SELECTOR_ENTRY_LIMIT,
+		});
+		const tree = buildSessionTreePage(page.entries, (id) => this.sessionManager.getEntry(id));
+		const isTruncated = page.nextOrdinal !== null || historySummary.entryCount > page.entries.length;
+		const truncationNotice = isTruncated
+			? `Paged view: up to ${NAVIGATION_SELECTOR_ENTRY_LIMIT} of ${historySummary.entryCount} entries are shown at once. Connecting ancestry outside this page is omitted; search and filters apply only here.`
+			: undefined;
 
 		if (tree.length === 0) {
 			this.showStatus("No entries in session");
@@ -5942,7 +6053,7 @@ export class InteractiveMode {
 
 							if (summaryChoice === undefined) {
 								// User pressed escape - re-show tree selector with same selection
-								this.showTreeSelector(entryId);
+								void this.showTreeSelector(entryId);
 								return;
 							}
 
@@ -5998,7 +6109,7 @@ export class InteractiveMode {
 						if (result.aborted) {
 							// Summarization aborted - re-show tree selector with same selection
 							this.showStatus("Branch summarization cancelled");
-							this.showTreeSelector(entryId);
+							void this.showTreeSelector(entryId);
 							return;
 						}
 						if (result.cancelled) {
@@ -6033,8 +6144,11 @@ export class InteractiveMode {
 				},
 				initialSelectedId,
 				initialFilterMode,
+				truncationNotice,
 			);
-			selector.onCopy = async (text) => {
+			selector.onCopy = async (entryId) => {
+				const entry = entryId ? this.sessionManager.getEntry(entryId) : undefined;
+				const text = entry ? getSessionEntryCopyText(entry) : undefined;
 				if (!text) {
 					this.showError("Selected entry has no text to copy");
 					return;
@@ -6045,6 +6159,39 @@ export class InteractiveMode {
 				} catch (error) {
 					this.showError(error instanceof Error ? error.message : String(error));
 				}
+			};
+			let pageRequestInFlight = false;
+			selector.onPageBoundary = (boundary) => {
+				if (pageRequestInFlight) return true;
+				const first = page.entries[0];
+				const last = page.entries.at(-1);
+				if (!first || !last) return false;
+				const available = boundary === "older" ? first.ordinal > 0 : last.ordinal < historySummary.entryCount - 1;
+				if (!available) return false;
+
+				pageRequestInFlight = true;
+				void (async () => {
+					try {
+						const nextPage = await this.sessionManager.getTreePage({
+							...(boundary === "older"
+								? { beforeOrdinal: first.ordinal, direction: "reverse" as const }
+								: { afterOrdinal: last.ordinal, direction: "forward" as const }),
+							limit: NAVIGATION_SELECTOR_ENTRY_LIMIT,
+						});
+						if (nextPage.entries.length === 0) return;
+						const nextTree = buildSessionTreePage(nextPage.entries, (id) => this.sessionManager.getEntry(id));
+						if (nextTree.length === 0) return;
+						const selectedId = boundary === "older" ? nextPage.entries.at(-1)?.id : nextPage.entries[0]?.id;
+						page = nextPage;
+						selector.replaceTree(nextTree, selectedId, boundary === "older" ? "last" : "first");
+						this.ui.requestRender();
+					} catch (error) {
+						this.showError(error instanceof Error ? error.message : String(error));
+					} finally {
+						pageRequestInFlight = false;
+					}
+				})();
+				return true;
 			};
 			return { component: selector, focus: selector };
 		});
@@ -6079,7 +6226,11 @@ export class InteractiveMode {
 						const next = (nextName ?? "").trim();
 						if (!next) return;
 						const mgr = SessionManager.open(sessionFilePath);
-						mgr.appendSessionInfo(next);
+						try {
+							mgr.appendSessionInfo(next);
+						} finally {
+							mgr.close();
+						}
 					},
 					showRenameHint: true,
 					keybindings: this.keybindings,
@@ -6137,16 +6288,19 @@ export class InteractiveMode {
 	): Promise<{ cancelled: boolean }> {
 		const fork = SessionManager.forkFrom(sourcePath, cwd, this.sessionManager.getCustomSessionDir());
 		const forkPath = fork.getSessionFile()!;
+		const forkId = fork.getSessionId();
+		// The switch opens the fork's file in a manager of its own; this one's index store must not stay open beside it.
+		fork.close();
 		const result = await this.runtimeHost.switchSession(forkPath, {
 			withSession: options?.withSession,
 			projectTrustContextFactory: (cwd) => this.createProjectTrustContext(cwd),
 		});
 		if (result.cancelled) {
-			// An extension vetoed the switch; drop the fork so cancelling leaves no copy behind.
-			fs.rmSync(forkPath, { force: true });
+			// An extension vetoed the switch; drop the fork and its index so cancelling leaves no copy behind.
+			removeSessionFiles(forkPath);
 			return result;
 		}
-		this.showStatus(`Forked into new session ${fork.getSessionId()} in ${cwd}`);
+		this.showStatus(`Forked into new session ${forkId} in ${cwd}`);
 		return result;
 	}
 
@@ -7057,16 +7211,21 @@ export class InteractiveMode {
 		this.ui.requestRender();
 	}
 
-	private handleSessionCommand(): void {
+	private async handleSessionCommand(): Promise<void> {
 		const stats = this.session.getSessionStats();
 		const sessionName = this.sessionManager.getSessionName();
-		const entries = this.sessionManager.getEntries();
-		const cacheWaste = computeCacheWaste(entries, this.session.modelRuntime);
+		const cacheWasteAccumulator = createCacheWasteAccumulator(this.session.modelRuntime);
+		const usageBreakdownAccumulator = createUsageCostBreakdownAccumulator();
+		await this.sessionManager.iterateEntries({}, (entry) => {
+			cacheWasteAccumulator.add(entry);
+			usageBreakdownAccumulator.add(entry);
+		});
+		const cacheWaste = cacheWasteAccumulator.getTotals();
 
 		// Cost/token totals per provider/model actually used (e.g. OpenRouter `auto`
 		// resolves to a concrete responseModel). Usage without model attribution is
 		// grouped separately so the breakdown reconciles with the session total.
-		const usageBreakdown = getUsageCostBreakdown(entries);
+		const usageBreakdown = usageBreakdownAccumulator.getEntries();
 
 		// Snapshot the stats; the text is built on demand so it follows theme changes.
 		const cacheWarmingStatus = this.session.cacheWarmingStatus;
@@ -7326,7 +7485,7 @@ export class InteractiveMode {
 			}),
 			"",
 			"=== Agent messages (JSONL) ===",
-			...this.session.messages.map((msg) => JSON.stringify(msg)),
+			...this.session.getMessagesSnapshot().map((msg) => JSON.stringify(msg)),
 			"",
 		].join("\n");
 
@@ -7381,6 +7540,7 @@ export class InteractiveMode {
 			// The extension runner already reported the error. Do not fall back to local execution.
 			return;
 		}
+		const isDeferred = this.session.isStreaming;
 
 		// If extension returned a full result, use it directly
 		if (eventResult?.result) {
@@ -7389,7 +7549,7 @@ export class InteractiveMode {
 			// Create UI component for display
 			this.bashComponent = new BashExecutionComponent(command, this.ui, excludeFromContext, this.outputPad);
 			this.bashComponent.setExpanded(this.toolOutputExpanded);
-			if (this.session.isStreaming) {
+			if (isDeferred) {
 				this.pendingMessagesContainer.addChild(this.bashComponent);
 				this.pendingBashComponents.push(this.bashComponent);
 			} else {
@@ -7411,12 +7571,12 @@ export class InteractiveMode {
 			// Record the result in session
 			this.session.recordBashResult(command, result, { excludeFromContext });
 			this.bashComponent = undefined;
+			if (!this.session.isStreaming && this.isRenderedHistoryTruncated()) this.rebuildChatFromMessages();
 			this.ui.requestRender();
 			return;
 		}
 
 		// Normal execution path (possibly with custom operations)
-		const isDeferred = this.session.isStreaming;
 		this.bashComponent = new BashExecutionComponent(command, this.ui, excludeFromContext, this.outputPad);
 		this.bashComponent.setExpanded(this.toolOutputExpanded);
 
@@ -7430,6 +7590,7 @@ export class InteractiveMode {
 		}
 		this.ui.requestRender();
 
+		let shouldRebuild = false;
 		try {
 			const result = await this.session.executeBash(
 				command,
@@ -7451,6 +7612,7 @@ export class InteractiveMode {
 					result.fullOutputError,
 				);
 			}
+			shouldRebuild = !this.session.isStreaming && this.isRenderedHistoryTruncated();
 		} catch (error) {
 			if (this.bashComponent) {
 				this.bashComponent.setComplete(undefined, false);
@@ -7459,6 +7621,7 @@ export class InteractiveMode {
 		}
 
 		this.bashComponent = undefined;
+		if (shouldRebuild) this.rebuildChatFromMessages();
 		this.ui.requestRender();
 	}
 

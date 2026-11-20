@@ -1,5 +1,5 @@
 import type { AssistantMessage } from "@earendil-works/pi-ai";
-import type { SessionEntry } from "./session-manager.ts";
+import type { SessionEntry, UsageEntry } from "./session-manager.ts";
 
 /**
  * Prompt-cache TTL: idle gaps longer than this are worth mentioning as the
@@ -45,6 +45,11 @@ interface PreviousRequest {
 	 * writes unreported) from a provider that never reports caching at all.
 	 */
 	reportedCache: boolean;
+}
+
+export interface CacheWasteAccumulator {
+	add(entry: SessionEntry): void;
+	getTotals(): CacheWasteTotals;
 }
 
 /**
@@ -98,14 +103,17 @@ function servedModelKey(message: AssistantMessage): string {
 	return `${message.provider}/${message.responseModel ?? message.model}`;
 }
 
-function asPreviousRequest(message: AssistantMessage, reportedCache: boolean): PreviousRequest | undefined {
+function asPreviousRequest(
+	message: AssistantMessage | UsageEntry,
+	reportedCache: boolean,
+): PreviousRequest | undefined {
 	const usage = message.usage;
 	const promptTokens = usage.input + usage.cacheRead + usage.cacheWrite;
 	if (promptTokens <= 0) return undefined;
 	return {
 		promptTokens,
 		modelKey: servedModelKey(message),
-		timestamp: message.timestamp,
+		timestamp: typeof message.timestamp === "string" ? Date.parse(message.timestamp) : message.timestamp,
 		reportedCache: reportedCache || usage.cacheRead + usage.cacheWrite > 0,
 	};
 }
@@ -127,15 +135,7 @@ function scan(
 			continue;
 		}
 		if (entry.type === "usage" && entry.kind === "cache_warm") {
-			const promptTokens = entry.usage.input + entry.usage.cacheRead + entry.usage.cacheWrite;
-			if (promptTokens > 0) {
-				prev = {
-					promptTokens,
-					modelKey: `${entry.provider}/${entry.model}`,
-					timestamp: Date.parse(entry.timestamp),
-					reportedCache: true,
-				};
-			}
+			prev = asPreviousRequest(entry, true) ?? prev;
 		} else if (entry.type === "message" && entry.message.role === "assistant") {
 			const miss = detectMiss(prev, entry.message, models);
 			if (miss) {
@@ -150,12 +150,43 @@ function scan(
 	return { prev, totals, misses };
 }
 
+/** Incremental cache-waste scan for streamed session history. */
+export function createCacheWasteAccumulator(models: ModelPriceSource): CacheWasteAccumulator {
+	let prev: PreviousRequest | undefined;
+	const totals: CacheWasteTotals = { missedTokens: 0, missedCost: 0, missCount: 0 };
+	return {
+		add(entry) {
+			if (entry.type === "compaction" || entry.type === "branch_summary") {
+				prev = undefined;
+				return;
+			}
+			if (entry.type === "usage" && entry.kind === "cache_warm") {
+				prev = asPreviousRequest(entry, true) ?? prev;
+				return;
+			}
+			if (entry.type !== "message" || entry.message.role !== "assistant") return;
+			const miss = detectMiss(prev, entry.message, models);
+			if (miss) {
+				totals.missedTokens += miss.missedTokens;
+				totals.missedCost += miss.missedCost;
+				totals.missCount++;
+			}
+			prev = asPreviousRequest(entry.message, prev?.reportedCache ?? false) ?? prev;
+		},
+		getTotals() {
+			return { ...totals };
+		},
+	};
+}
+
 /**
  * Cumulative cache waste across a session: prompt tokens that should have been
  * cache reads (they were in the previous turn's prompt) but were re-billed.
  */
 export function computeCacheWaste(entries: SessionEntry[], models: ModelPriceSource): CacheWasteTotals {
-	return scan(entries, models).totals;
+	const accumulator = createCacheWasteAccumulator(models);
+	for (const entry of entries) accumulator.add(entry);
+	return accumulator.getTotals();
 }
 
 /**

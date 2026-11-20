@@ -35,7 +35,7 @@ import {
 } from "@earendil-works/pi-codemode/discovery";
 import { getCodemodeWorkerSpecifier, getQuickJSWasmPath } from "../../config.ts";
 import type { ExtensionToolContext, PendingNamespace, ToolNamespace } from "../../core/extensions/types.ts";
-import type { SessionEntry } from "../../core/session-manager.ts";
+import type { ReadonlySessionManager, SessionEntry } from "../../core/session-manager.ts";
 import { formatSize, sliceHead, sliceTail } from "../../core/tools/truncate.ts";
 import { combineUsage } from "../../core/usage-totals.ts";
 import { raceWithAbortSignal } from "../../utils/abort.ts";
@@ -342,6 +342,15 @@ export function readCodemodeStore(branch: readonly SessionEntry[]): Record<strin
 		for (const [key, value] of Object.entries(entry.data.set)) store.set(key, value);
 	}
 	return Object.fromEntries(store);
+}
+
+/** The `codemode-store` entries on the active branch, from the root. Other entries are not hydrated. */
+function getCodemodeStoreEntries(sessionManager: ReadonlySessionManager): SessionEntry[] {
+	return sessionManager.getActiveBranchMetadata().flatMap((metadata) => {
+		if (metadata.type !== "custom" || metadata.customType !== CODEMODE_STORE_ENTRY_TYPE) return [];
+		const entry = sessionManager.getEntry(metadata.id);
+		return entry ? [entry] : [];
+	});
 }
 
 /** Default token budget for script output. */
@@ -658,7 +667,7 @@ export async function executeCodemode(
 				return releaseCodemodeWorker;
 			},
 		});
-		const store = ctx ? readCodemodeStore(ctx.sessionManager.getBranch()) : {};
+		const store = ctx ? readCodemodeStore(getCodemodeStoreEntries(ctx.sessionManager)) : {};
 		result = await sandbox.execute(code, {
 			signal,
 			store,
