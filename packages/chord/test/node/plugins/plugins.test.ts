@@ -43,6 +43,8 @@ import {
 } from "../../support.ts";
 import { waitFor } from "../../wait-for.ts";
 import {
+	EVENT_TEST,
+	EVENT_WAIT,
 	gitRepository,
 	HOST_PACKAGES,
 	kindsOf,
@@ -217,7 +219,10 @@ function reportOf(hosts: readonly RolloutHost[]): ReloadReport {
 	return entry.report;
 }
 
-/** The component over `root`, its reports collected. */
+/**
+ * The component over `root`, its reports collected, its watcher live and done reporting the fixture's writes: FSEvents
+ * (macOS) reports changes made shortly before a watch began, which before the first discovery only ask for discovery.
+ */
 async function component(root: string): Promise<{ plugins: Plugins; reported: unknown[] }> {
 	await settleFileEvents();
 	const reported: unknown[] = [];
@@ -237,7 +242,7 @@ async function component(root: string): Promise<{ plugins: Plugins; reported: un
 const failedNames = (report: { readonly failed: readonly { readonly plugin: string }[] }) =>
 	report.failed.map(({ plugin }) => plugin);
 
-describe("per plugin at startup", () => {
+describe("per plugin at startup", { timeout: EVENT_TEST }, () => {
 	it("leaves out a plugin whose build fails, whose evaluation throws or whose setup throws; loads the others and core", async () => {
 		const root = await tempRoot();
 		await itemPlugin(root, "good", "good");
@@ -270,7 +275,7 @@ describe("per plugin at startup", () => {
 	});
 });
 
-describe("per plugin at reload", () => {
+describe("per plugin at reload", { timeout: EVENT_TEST }, () => {
 	/** A host loaded with plugins `a`, `b` and `c` (worker facets), and the component. */
 	async function loaded() {
 		const root = await tempRoot();
@@ -318,7 +323,7 @@ describe("per plugin at reload", () => {
 		await itemPlugin(root, "d", "d1");
 		await writePlugin(root, "e", { "worker.ts": "export default {" });
 		await rm(join(root, "c"), { recursive: true });
-		await waitFor(() => expect(plugins.state.value).toMatchObject({ set: true }));
+		await vi.waitFor(() => expect(plugins.state.value).toMatchObject({ set: true }), { timeout: EVENT_WAIT });
 		const built = await plugins.build([], context);
 		expect(built.removed).toEqual(["c"]);
 		const report = await plugins.reload(host, built, context);
@@ -383,7 +388,7 @@ describe("per plugin at reload", () => {
 	});
 });
 
-describe("rollout", () => {
+describe("rollout", { timeout: EVENT_TEST }, () => {
 	/** A step recording its name into `order`, answering `report` for one host (or `hosts`), or rejecting with `error`. */
 	const step = (
 		name: string,
@@ -413,7 +418,11 @@ describe("rollout", () => {
 		await plugins.build([], context);
 		await writeFile(join(root, "a", "worker.ts"), "// a\n");
 		await writeFile(join(root, "b", "worker.ts"), "// b\n");
-		await waitFor(() => expect(plugins.state.value).toMatchObject({ dirty: ["a", "b"] }));
+		// Every event of the writes in before the build: one arriving after it (FSEvents' arrive late) marks again.
+		await settleFileEvents();
+		await vi.waitFor(() => expect(plugins.state.value).toMatchObject({ dirty: ["a", "b"] }), {
+			timeout: EVENT_WAIT,
+		});
 		const built = await plugins.build(["a", "b"], context);
 		const order: string[] = [];
 		const result = await plugins.rollout(
@@ -437,16 +446,21 @@ describe("rollout", () => {
 		const { plugins } = await component(root);
 		await plugins.build([], context);
 		await writeFile(join(root, "a", "worker.ts"), "// a\n");
-		await waitFor(() => expect(plugins.state.value).toMatchObject({ dirty: ["a"] }));
+		await settleFileEvents();
+		await vi.waitFor(() => expect(plugins.state.value).toMatchObject({ dirty: ["a"] }), {
+			timeout: EVENT_WAIT,
+		});
 		const stopped: RolloutHost[] = [{ kind: "stopped", host: "session|S1" }];
 		await plugins.rollout([step("workers", [], { hosts: stopped })], await plugins.build(["a"], context), context);
 		expect(plugins.state.value).toMatchObject({ dirty: [] });
 		await writeFile(join(root, "a", "worker.ts"), "// a again\n");
-		await waitFor(() => expect(plugins.state.value).toMatchObject({ dirty: ["a"] }));
+		await vi.waitFor(() => expect(plugins.state.value).toMatchObject({ dirty: ["a"] }), {
+			timeout: EVENT_WAIT,
+		});
 		const crashed: RolloutHost[] = [
-			{ kind: "reloaded", host: "session|S1", report: report([]) },
-			{ kind: "failed", host: "session|S2", error: new Error("crashed") },
-		];
+		{ kind: "reloaded", host: "session|S1", report: report([]) },
+		{ kind: "failed", host: "session|S2", error: new Error("crashed") },
+	];
 		const result = await plugins.rollout(
 			[step("workers", [], { hosts: crashed })],
 			await plugins.build(["a"], context),
@@ -463,7 +477,10 @@ describe("rollout", () => {
 		const { plugins } = await component(root);
 		await plugins.build([], context);
 		await writeFile(join(root, "a", "worker.ts"), "export default { setup: () => {} }; // edited\n");
-		await waitFor(() => expect(plugins.state.value).toMatchObject({ dirty: ["a"] }));
+		await settleFileEvents();
+		await vi.waitFor(() => expect(plugins.state.value).toMatchObject({ dirty: ["a"] }), {
+			timeout: EVENT_WAIT,
+		});
 		const built = await plugins.build(["a"], context);
 		await plugins.rollout([step("worker", [], { report: report([]) })], built, context);
 		expect(plugins.state.value).toMatchObject({ dirty: ["a"] });
@@ -482,7 +499,9 @@ describe("rollout", () => {
 		const { plugins } = await component(root);
 		await plugins.build([], context);
 		await writeFile(join(root, "a", "worker.ts"), "// 1\n");
-		await waitFor(() => expect(plugins.state.value).toMatchObject({ dirty: ["a"] }));
+		await vi.waitFor(() => expect(plugins.state.value).toMatchObject({ dirty: ["a"] }), {
+			timeout: EVENT_WAIT,
+		});
 		const built = await plugins.build(["a"], context);
 		const order: string[] = [];
 		const stopped = await plugins.rollout(
@@ -499,10 +518,13 @@ describe("rollout", () => {
 		// Saved again after the build: applied, the mark stays (the build did not include the new content).
 		const later = await plugins.build(["a"], context);
 		await writeFile(join(root, "a", "worker.ts"), "// 2\n");
-		await waitFor(async () => {
-			await plugins.rollout([step("server", [], { report: report([]) })], later, context);
-			expect(plugins.state.value).toMatchObject({ dirty: ["a"] });
-		});
+		await vi.waitFor(
+			async () => {
+				await plugins.rollout([step("server", [], { report: report([]) })], later, context);
+				expect(plugins.state.value).toMatchObject({ dirty: ["a"] });
+			},
+			{ timeout: EVENT_WAIT },
+		);
 		plugins.close();
 	});
 });
@@ -1673,7 +1695,7 @@ describe("discovery follows the sweep's rules (D207, D210; ERNDL-1294 round 10)"
 	});
 });
 
-describe("current sets (slice 10 D11)", () => {
+describe("current sets (slice 10 D11)", { timeout: EVENT_TEST }, () => {
 	it("scripts(kind): built on first use; a build changes no set; a rollout applies it right before a step of its kind", async () => {
 		const root = await tempRoot();
 		await itemPlugin(root, "a", "a1");
@@ -1772,7 +1794,7 @@ describe("current sets (slice 10 D11)", () => {
 	});
 });
 
-describe("installs through the component", () => {
+describe("installs through the component", { timeout: EVENT_TEST }, () => {
 	it("clears the plugin's install mark and dirties it", async () => {
 		const root = await tempRoot();
 		await itemPlugin(root, "a", "a1");
@@ -1791,7 +1813,10 @@ describe("installs through the component", () => {
 		await settleFileEvents();
 		await plugins.build([], context);
 		await writeFile(join(root, "a", "package.json"), JSON.stringify({ type: "module", dependencies: {} }));
-		await waitFor(() => expect(plugins.state.value).toMatchObject({ install: ["a"] }));
+		await settleFileEvents();
+		await vi.waitFor(() => expect(plugins.state.value).toMatchObject({ install: ["a"] }), {
+			timeout: EVENT_WAIT,
+		});
 		await settleFileEvents();
 		await plugins.installDependencies("a", context);
 		expect(plugins.state.value).toMatchObject({ install: [], dirty: ["a"] });
@@ -2502,6 +2527,7 @@ describe("what keeps a copied file's readers current (ERNDL-1292 round 1, D113)"
 			// Saved after the build read the contract, before it said what it read.
 			await writeFile(join(polls, "contract.ts"), titled("VALUE_SECOND"));
 			await waitFor(() => expect(plugins.state.value.set).toBe(true));
+			await settleFileEvents();
 			const next = plugins.apply([noHosts], context);
 			reads.resume.resolve();
 			await Promise.all([first, next]);
@@ -2827,6 +2853,7 @@ describe("builds that overlap, discoveries during builds, replaced directories (
 		await rename(polls, join(stage, "old"));
 		await rename(next, polls);
 		await waitFor(() => expect(plugins.state.value.dirty).toContain("reader"));
+		await settleFileEvents();
 		await plugins.apply([noHosts], context);
 		expect(shows()).toBe("VALUE_SECOND");
 		expect(plugins.state.value.dirty).toEqual([]);
@@ -2871,7 +2898,7 @@ describe("GC", () => {
 	});
 });
 
-describe("end to end: a server and a worker", () => {
+describe("end to end: a server and a worker", { timeout: EVENT_TEST }, () => {
 	it("loads plugin directories, rolls an edit out (server, then worker), and keeps a broken edit old on both", async () => {
 		type P = { readonly kind: "server" } | { readonly kind: "worker" };
 		const root = await tempRoot(["contracts", "notes"]);
@@ -2895,7 +2922,10 @@ describe("end to end: a server and a worker", () => {
 		const steps = [plugins.step("server", server as Host<P>), plugins.step("worker", worker as Host<P>)];
 
 		await writeFile(join(root, "notes", "label.ts"), 'export const label = "v2";\n');
-		await waitFor(() => expect(plugins.state.value).toMatchObject({ dirty: ["notes"] }));
+		await settleFileEvents();
+		await vi.waitFor(() => expect(plugins.state.value).toMatchObject({ dirty: ["notes"] }), {
+			timeout: EVENT_WAIT,
+		});
 		const rolled = await plugins.rollout(steps, await plugins.build(plugins.state.value.dirty, context), context);
 		expect(
 			rolled.steps.map(({ name, hosts }) => [name, reportOf(hosts).plugins.changed, reportOf(hosts).objects]),
@@ -2910,7 +2940,9 @@ describe("end to end: a server and a worker", () => {
 		expect(plugins.state.value).toMatchObject({ dirty: [] });
 
 		await writeFile(join(root, "notes", "label.ts"), "export const label = ;\n");
-		await waitFor(() => expect(plugins.state.value).toMatchObject({ dirty: ["notes"] }));
+		await vi.waitFor(() => expect(plugins.state.value).toMatchObject({ dirty: ["notes"] }), {
+			timeout: EVENT_WAIT,
+		});
 		const broken = await plugins.rollout(steps, await plugins.build(plugins.state.value.dirty, context), context);
 		expect(broken.steps.map(({ name, hosts }) => [name, failedNames(reportOf(hosts))])).toEqual([
 			["server", ["notes"]],
@@ -2925,7 +2957,7 @@ describe("end to end: a server and a worker", () => {
 	});
 });
 
-describe("fix round 1", () => {
+describe("fix round 1", { timeout: EVENT_TEST }, () => {
 	it("serializes reloads of one host: two started together keep both changes (Astra, Sol, Opus S1)", async () => {
 		const root = await tempRoot();
 		await itemPlugin(root, "a", "a1");
@@ -2957,7 +2989,7 @@ describe("fix round 1", () => {
 		await itemPlugin(root, "a", "a2");
 		const first = await plugins.build(["a"], context);
 		await rm(join(root, "b"), { recursive: true });
-		await waitFor(() => expect(plugins.state.value).toMatchObject({ set: true }));
+		await vi.waitFor(() => expect(plugins.state.value).toMatchObject({ set: true }), { timeout: EVENT_WAIT });
 		const later = await plugins.build([], context);
 		expect([first.removed, later.removed]).toEqual([[], ["b"]]);
 		const report = await plugins.reload(host, first, context);
@@ -3014,7 +3046,7 @@ describe("fix round 1", () => {
 		await writeFiles(join(root, "a"), {
 			"server.ts": 'import { defineFacet } from "@earendil-works/chord";\nexport default defineFacet(() => {});',
 		});
-		await waitFor(() => expect(plugins.state.value).toMatchObject({ set: true }));
+		await vi.waitFor(() => expect(plugins.state.value).toMatchObject({ set: true }), { timeout: EVENT_WAIT });
 		const built = await plugins.build(["a"], context);
 		expect(built.removed).toEqual([]);
 		expect((await plugins.reload(host, built, context)).plugins).toEqual({
@@ -3034,7 +3066,9 @@ describe("fix round 1", () => {
 		await plugins.load(host, { kind: "worker", core: [], modules: HOST_PACKAGES }, context);
 		const item = await host.get(local("test.a", { version: 1, params: {}, members: { label: str() } }), {}, context);
 		await itemPlugin(root, "a", "a2");
-		await waitFor(() => expect(plugins.state.value).toMatchObject({ dirty: ["a"] }));
+		await vi.waitFor(() => expect(plugins.state.value).toMatchObject({ dirty: ["a"] }), {
+			timeout: EVENT_WAIT,
+		});
 		const built = await plugins.build(["a"], context);
 		expect((await plugins.reload(host, structuredClone(built), context)).plugins.changed).toEqual(["a"]);
 		await flushed();
@@ -3070,7 +3104,9 @@ describe("fix round 1", () => {
 		await writeFiles(dir, {
 			"package.json": JSON.stringify({ type: "module", dependencies: { "new-dep": "1.0.0" } }),
 		});
-		await waitFor(() => expect(plugins.state.value).toMatchObject({ install: ["a"] }));
+		await vi.waitFor(() => expect(plugins.state.value).toMatchObject({ install: ["a"] }), {
+			timeout: EVENT_WAIT,
+		});
 		await writePackage(dir, "new-dep", { "index.js": 'exports.label = "new";' });
 		await writeFiles(dir, { "helper.ts": 'export { label } from "new-dep";' });
 		await plugins.installDependencies("a", context);

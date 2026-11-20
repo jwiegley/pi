@@ -1,5 +1,5 @@
 // The watcher and its marks (slice 7c §5, slice 12 §4): `fs.watch` on every directory of the plugin roots and the app's
-// base code, `node_modules` and `.git` never watched (a directory appearing later gets its watch), marks what changed
+// base code (on macOS one recursive watch per tree), with changes under `node_modules` and `.git` ignored, marks what changed
 // and never applies it. A changed file dirties every plugin whose facets used it (read or copied; changes during a
 // build are matched against what it then says it used; a directory removed or replaced dirties what was used beneath
 // it), whose directory contains it or which is a single-file plugin of it; a changed `package.json` a plugin's
@@ -99,8 +99,16 @@ export type WatcherOptions = {
 	readonly compareFailed: (paths: readonly string[], error: unknown) => void;
 };
 
-/** Directories never watched, and changes under them never marked. */
+/** Directories never watched (on macOS a tree's recursive watch covers them), and changes under them never marked. */
 const IGNORED = new Set(["node_modules", ".git"]);
+
+/**
+ * Whether a tree is watched by one recursive watch rather than a watch per directory: on macOS. libuv serves an event
+ * loop's watches there from one FSEvents stream that it stops and starts anew for every watch added or closed, so a
+ * watch per directory could lose the changes made in any tree while a directory came or went (a file written into a
+ * new directory right after its watch was added, among them); FSEvents watches a whole tree anyway.
+ */
+const RECURSIVE = process.platform === "darwin";
 
 /** The files of a base directory that are code: one added there is named in `base` (a swap file or a note is not). */
 const SOURCE_EXTENSIONS = new Set([".ts", ".tsx", ".mts", ".cts", ".js", ".jsx", ".mjs", ".cjs", ".json", ".css"]);
@@ -174,7 +182,7 @@ export class PluginWatcher extends Source {
 	readonly #tracked = new Set<string>();
 	/** The trees it watches: the roots, the base code, and plugin directories linked from outside the roots. */
 	readonly #trees = new Set<string>();
-	/** Its watches, one per directory of its trees. */
+	/** Its watches: one per directory of its trees, on macOS one per tree. */
 	readonly #watchers = new Map<string, FSWatcher>();
 	/** A failure to watch was reported (once). */
 	#reported = false;
@@ -1030,10 +1038,14 @@ export class PluginWatcher extends Source {
 		this.#compareAt(path);
 	}
 
-	/** Watches the tree at `dir` (once): it and every directory under it but ignored ones; a missing one is skipped. */
+	/**
+	 * Watches the tree at `dir` (once): it and every directory under it but ignored ones, on macOS in one recursive watch;
+	 * a missing one is skipped.
+	 */
 	#watchTree(dir: string): void {
 		if (this.#trees.has(dir)) return;
 		this.#trees.add(dir);
+		this.#watchDir(dir);
 		this.#watchDirs(dir);
 		// The tree's own directory stays tracked while it is missing (a hold of its own, which keeps what another hold
 		// saw: a directory tracked by another tree too keeps its listing): a sweep sees it come (back).
@@ -1078,10 +1090,10 @@ export class PluginWatcher extends Source {
 
 	/** Watches tree directory `dir` (once, unless watching failed); a failure other than a missing one is reported. */
 	#watchDir(dir: string): void {
-		if (this.#watchers.has(dir) || this.#reported) return;
+		if (this.#watchers.has(dir) || this.#reported || (RECURSIVE && !this.#trees.has(dir))) return;
 		let watcher: FSWatcher;
 		try {
-			watcher = watch(dir, (_event, file) => {
+			watcher = watch(dir, { recursive: RECURSIVE }, (_event, file) => {
 				if (file !== null) this.#changedIn(join(dir, file));
 			});
 		} catch (error) {
@@ -1100,7 +1112,7 @@ export class PluginWatcher extends Source {
 	/**
 	 * An event for `path` in a watched directory: a directory gets its watches (renewed when it is another directory than
 	 * the one watched: removed and made again, its old watches dead, its inode possibly reused), a removed one loses
-	 * them; marked.
+	 * them (a recursive watch covers both); marked.
 	 */
 	#changedIn(path: string): void {
 		this.#retrack(path);
@@ -1112,6 +1124,7 @@ export class PluginWatcher extends Source {
 	 * than the one watched), a removed one loses them; what was used beneath one removed or replaced is marked.
 	 */
 	#retrack(path: string): void {
+		if (ignored(path)) return;
 		const name = basename(path);
 		if (!IGNORED.has(name)) {
 			if (isDirectory(path)) {

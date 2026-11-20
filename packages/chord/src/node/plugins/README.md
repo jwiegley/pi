@@ -197,8 +197,9 @@ await plugins.rollout([plugins.step("server", server), workers.step("workers")],
     package from that top), `installPlugin(source, root, ctx)` (`root` one of the roots; marks `set`), `close()` (the
     watcher stops).
 - **The watcher** (`fs.watch` on every directory of the roots, the base code and plugin directories linked from outside
-  the roots, never on `node_modules` or `.git`; a root marked `installed` is discovered once and built but never
-  watched, nor is a plugin it links; a directory appearing later under a watched one gets its watch, a root
+  the roots; on macOS one recursive watch per tree instead, covering `node_modules` and `.git` but ignoring changes
+  there; elsewhere neither is watched; a root marked `installed` is discovered once and built but never watched, nor is
+  a plugin it links; a directory appearing later is tracked and watched (on macOS by its tree watch), a root
   missing at `createPlugins` is not watched: the app builds on demand) marks, never applies: a changed file dirties
   every plugin whose facets read it (a copied contract every user; a change during a build is kept until that build says
   what it read; a directory removed or replaced in place dirties every plugin that used a file beneath it) and the
