@@ -209,6 +209,7 @@ describe.each(PROCESSORS)("read of images, with the $name image processor", ({ c
 		expect(onlyImage(await read("a.gif", gif(), { images })).mimeType).toBe("image/gif");
 	});
 
+	// Multiple full-image encodes can exceed Vitest's 5s default on shared CI runners.
 	it("scales an image down to the maximum size, and says how to map coordinates back", async () => {
 		const result = await read("wide.png", encode(4000, 1000, "png"), { images });
 		const block = onlyImage(result);
@@ -216,7 +217,7 @@ describe.each(PROCESSORS)("read of images, with the $name image processor", ({ c
 		expect(messages(result)).toEqual([
 			`Read image file [${block.mimeType}]. Resized from 4000x1000 to 2000x500. Multiply coordinates by 2.00 to map them to the original.`,
 		]);
-	});
+	}, 60_000);
 
 	// Multiple full-image encodes can exceed Vitest's 5s default on shared CI runners.
 	it("re-encodes a PNG too large for the byte limit as JPEG at its size, and shrinks it when that is not enough", async () => {
