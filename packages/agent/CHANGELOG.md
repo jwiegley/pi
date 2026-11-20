@@ -1,5 +1,12 @@
 # Changelog
 
+## [Unreleased]
+
+### Added
+
+- Added deferred message sources and reverse transcript iteration so coding-agent can keep persisted history outside the active heap.
+
+
 ## [1.10.0] - 2026-12-11
 
 ## [1.9.1] - 2026-12-10
