@@ -36,6 +36,7 @@ import {
 	getGoogleBudget,
 	isThinkingPart,
 	mapStopReason,
+	resolveGoogleBudgetLevel,
 	resolveGoogleFunctionCallingMode,
 	resolveGoogleThinkingLevel,
 	retainThoughtSignature,
@@ -332,14 +333,13 @@ export const streamSimple: StreamFunction<"google-generative-ai", SimpleStreamOp
 	if (clampedReasoning === "off") {
 		return stream(model, context, { ...base, thinking: { enabled: false } } satisfies GoogleOptions);
 	}
-	const resolvedLevel = resolveGoogleThinkingLevel(model, clampedReasoning);
 
 	if (usesGoogleThinkingLevel(model)) {
 		return stream(model, context, {
 			...base,
 			thinking: {
 				enabled: true,
-				level: toGoogleThinkingLevel(resolvedLevel),
+				level: toGoogleThinkingLevel(resolveGoogleThinkingLevel(model, clampedReasoning)),
 			},
 		} satisfies GoogleOptions);
 	}
@@ -348,7 +348,11 @@ export const streamSimple: StreamFunction<"google-generative-ai", SimpleStreamOp
 		...base,
 		thinking: {
 			enabled: true,
-			budgetTokens: getGoogleBudget(model, resolvedLevel, options.thinkingBudgets),
+			budgetTokens: getGoogleBudget(
+				model,
+				resolveGoogleBudgetLevel(model, clampedReasoning),
+				options.thinkingBudgets,
+			),
 		},
 	} satisfies GoogleOptions);
 };
@@ -362,7 +366,8 @@ function createClient(
 ): GoogleGenAI {
 	// Always pass fetch: without one, @google/genai adds a per-request dispatcher that disables
 	// undici's header and body timeouts, bypassing the idle timeouts of the global dispatcher.
-	const httpOptions: HttpOptions = { fetch: fetch ?? globalThis.fetch };
+	// SDK 3 defaults to v1. Keep Pi's v1beta endpoint when the model supplies no URL.
+	const httpOptions: HttpOptions = { fetch: fetch ?? globalThis.fetch, apiVersion: "v1beta" };
 	if (model.baseUrl) {
 		httpOptions.baseUrl = model.baseUrl;
 		httpOptions.apiVersion = ""; // baseUrl already includes version path, don't append

@@ -32,11 +32,8 @@ import { transformMessages } from "./transform-messages.ts";
 
 type GoogleApiType = "google-generative-ai" | "google-vertex" | "google-interactions";
 
-/**
- * Thinking level for Gemini models that use `thinkingLevel` instead of `thinkingBudget`.
- * Mirrors Google's ThinkingLevel enum values.
- */
-export type GoogleApiThinkingLevel = "THINKING_LEVEL_UNSPECIFIED" | "MINIMAL" | "LOW" | "MEDIUM" | "HIGH" | "XHIGH";
+/** Discrete thinking levels accepted by the Google GenerateContent SDK. */
+export type GoogleApiThinkingLevel = `${GoogleSdkThinkingLevel}`;
 export type ResolvedGoogleThinkingLevel = Exclude<ThinkingLevel, "max">;
 
 const GOOGLE_SDK_THINKING_LEVEL_MAP: Record<GoogleApiThinkingLevel, GoogleSdkThinkingLevel> = {
@@ -54,13 +51,24 @@ export function resolveGoogleThinkingLevel<T extends GoogleApiType>(
 	level: ThinkingLevel,
 ): ResolvedGoogleThinkingLevel {
 	const mapped = model.thinkingLevelMap?.[level];
+	if ((typeof mapped === "string" ? mapped.toLowerCase() : level) === "xhigh") return "xhigh";
+	return resolveGoogleBudgetLevel(model, level);
+}
+
+/** Budget-based models use the four numeric budget keys, never a discrete XHIGH. */
+export function resolveGoogleBudgetLevel<T extends GoogleApiType>(
+	model: Model<T>,
+	level: ThinkingLevel,
+): keyof ThinkingBudgets {
+	const mapped = model.thinkingLevelMap?.[level];
 	const resolvedLevel = typeof mapped === "string" ? mapped.toLowerCase() : level;
 	switch (resolvedLevel) {
+		case "xhigh":
+			return "high";
 		case "minimal":
 		case "low":
 		case "medium":
 		case "high":
-		case "xhigh":
 			return resolvedLevel;
 		default:
 			throw new Error(
