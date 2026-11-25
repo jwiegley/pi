@@ -39,6 +39,7 @@ import {
 	getGoogleBudget,
 	isThinkingPart,
 	mapStopReason,
+	resolveGoogleBudgetLevel,
 	resolveGoogleFunctionCallingMode,
 	resolveGoogleThinkingLevel,
 	retainThoughtSignature,
@@ -348,14 +349,13 @@ export const streamSimple: StreamFunction<"google-vertex", SimpleStreamOptions> 
 			thinking: { enabled: false },
 		} satisfies GoogleVertexOptions);
 	}
-	const resolvedLevel = resolveGoogleThinkingLevel(model, clampedReasoning);
 
 	if (usesGoogleThinkingLevel(model)) {
 		return stream(model, context, {
 			...base,
 			thinking: {
 				enabled: true,
-				level: toGoogleThinkingLevel(resolvedLevel),
+				level: toGoogleThinkingLevel(resolveGoogleThinkingLevel(model, clampedReasoning)),
 			},
 		} satisfies GoogleVertexOptions);
 	}
@@ -364,7 +364,11 @@ export const streamSimple: StreamFunction<"google-vertex", SimpleStreamOptions> 
 		...base,
 		thinking: {
 			enabled: true,
-			budgetTokens: getGoogleBudget(model, resolvedLevel, options.thinkingBudgets),
+			budgetTokens: getGoogleBudget(
+				model,
+				resolveGoogleBudgetLevel(model, clampedReasoning),
+				options.thinkingBudgets,
+			),
 		},
 	} satisfies GoogleVertexOptions);
 };
