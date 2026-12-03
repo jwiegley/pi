@@ -338,19 +338,20 @@ function generateHtmlParts(themeName?: string): HtmlParts {
 
 	// Build the CSS with theme variables injected
 	const css = templateCss
-		.replace("{{THEME_VARS}}", themeVars)
-		.replace("{{BODY_BG}}", bodyBg)
-		.replace("{{CONTAINER_BG}}", containerBg)
-		.replace("{{INFO_BG}}", infoBg);
+		.replace("{{THEME_VARS}}", () => themeVars)
+		.replace("{{BODY_BG}}", () => bodyBg)
+		.replace("{{CONTAINER_BG}}", () => containerBg)
+		.replace("{{INFO_BG}}", () => infoBg);
 
 	const sessionDataMarker = "\0pi-session-data\0";
+	// Replacement callbacks preserve literal dollar sequences in the viewer and vendor scripts.
 	const html = template
-		.replace("{{CSS}}", css)
-		.replace("{{JS}}", templateJs)
-		.replace("{{SESSION_DATA}}", sessionDataMarker)
-		.replace("{{MARKED_JS}}", markedJs)
-		.replace("{{MARKED_CJK_FRIENDLY_JS}}", markedCjkFriendlyJs)
-		.replace("{{HIGHLIGHT_JS}}", hljsJs);
+		.replace("{{CSS}}", () => css)
+		.replace("{{JS}}", () => templateJs)
+		.replace("{{SESSION_DATA}}", () => sessionDataMarker)
+		.replace("{{MARKED_JS}}", () => markedJs)
+		.replace("{{MARKED_CJK_FRIENDLY_JS}}", () => markedCjkFriendlyJs)
+		.replace("{{HIGHLIGHT_JS}}", () => hljsJs);
 	const markerIndex = html.indexOf(sessionDataMarker);
 	if (markerIndex === -1) throw new Error("HTML export template is missing {{SESSION_DATA}}");
 	return {

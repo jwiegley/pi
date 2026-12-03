@@ -111,7 +111,7 @@ describe("tool restore with bounded history", () => {
 			({ session } = await createAgentSession({
 				cwd: harness.tempDir,
 				agentDir,
-				model: getModel("anthropic", "claude-sonnet-4-5")!,
+				model: getModel("anthropic", "claude-sonnet-4-6")!,
 				settingsManager,
 				sessionManager: reopened,
 				resourceLoader,

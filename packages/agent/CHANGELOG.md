@@ -6,6 +6,8 @@
 
 - Added deferred message sources and reverse transcript iteration so coding-agent can keep persisted history outside the active heap.
 
+## [1.8.0] - 2026-12-03
+
 ## [1.7.0] - 2026-11-27
 
 ## [1.6.1] - 2026-11-25

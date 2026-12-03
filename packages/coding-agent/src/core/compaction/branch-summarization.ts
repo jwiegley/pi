@@ -103,19 +103,19 @@ export interface GenerateBranchSummaryOptions {
 /**
  * Collect entries that should be summarized when navigating from one position to another.
  *
- * Walks from oldLeafId back to the common ancestor with targetId, collecting entries
+ * Walks from oldLeafId back to the common ancestor with newLeafId, collecting entries
  * along the way. Does NOT stop at compaction boundaries - those are included and their
  * summaries become context.
  *
  * @param session - Session manager (read-only access)
  * @param oldLeafId - Current position (where we're navigating from)
- * @param targetId - Target position (where we're navigating to)
+ * @param newLeafId - New leaf position (where we're navigating to), or null for the root
  * @returns Entries to summarize and the common ancestor
  */
 export function collectEntriesForBranchSummary(
 	session: ReadonlySessionManager,
 	oldLeafId: string | null,
-	targetId: string,
+	newLeafId: string | null,
 ): CollectEntriesResult {
 	// If no old position, nothing to summarize
 	if (!oldLeafId) {
@@ -123,7 +123,7 @@ export function collectEntriesForBranchSummary(
 	}
 
 	const maximumSteps = session.getHistorySummary().entryCount + 1;
-	const ancestryLength = (start: string): number => {
+	const ancestryLength = (start: string | null): number => {
 		let length = 0;
 		let cursor: string | null = start;
 		while (cursor && length < maximumSteps) {
@@ -134,22 +134,22 @@ export function collectEntriesForBranchSummary(
 		return length;
 	};
 	let oldLength = ancestryLength(oldLeafId);
-	let targetLength = ancestryLength(targetId);
+	let newLength = ancestryLength(newLeafId);
 	let oldCursor: string | null = oldLeafId;
-	let targetCursor: string | null = targetId;
-	while (oldCursor && oldLength > targetLength) {
+	let newCursor: string | null = newLeafId;
+	while (oldCursor && oldLength > newLength) {
 		oldCursor = session.getEntryMetadata(oldCursor)?.parentId ?? null;
 		oldLength--;
 	}
-	while (targetCursor && targetLength > oldLength) {
-		targetCursor = session.getEntryMetadata(targetCursor)?.parentId ?? null;
-		targetLength--;
+	while (newCursor && newLength > oldLength) {
+		newCursor = session.getEntryMetadata(newCursor)?.parentId ?? null;
+		newLength--;
 	}
-	while (oldCursor && targetCursor && oldCursor !== targetCursor) {
+	while (oldCursor && newCursor && oldCursor !== newCursor) {
 		oldCursor = session.getEntryMetadata(oldCursor)?.parentId ?? null;
-		targetCursor = session.getEntryMetadata(targetCursor)?.parentId ?? null;
+		newCursor = session.getEntryMetadata(newCursor)?.parentId ?? null;
 	}
-	const commonAncestorId = oldCursor === targetCursor ? oldCursor : null;
+	const commonAncestorId = oldCursor === newCursor ? oldCursor : null;
 
 	// Collect entries from old leaf back to common ancestor
 	const entries: SessionEntry[] = [];
@@ -199,6 +199,8 @@ function getMessageFromEntry(entry: SessionEntry, edit?: ContextEditEntry): Agen
 		case "custom":
 		case "label":
 		case "session_info":
+		case "context_edit":
+		case "usage":
 			return undefined;
 	}
 }

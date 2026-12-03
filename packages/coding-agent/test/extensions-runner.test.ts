@@ -87,6 +87,7 @@ describe("ExtensionRunner", () => {
 			throw new Error("not used");
 		},
 		appendEntry: () => {},
+		appendUsage: () => {},
 		setSessionName: () => {},
 		getSessionName: () => undefined,
 		setLabel: () => {},
