@@ -12,7 +12,12 @@ import { getAgentDir } from "../config.ts";
 import { raceWithAbortSignal } from "../utils/abort.ts";
 import { getFileRevision, normalizePath } from "../utils/paths.ts";
 import { stripBom } from "../utils/text.ts";
-import { clearConfigValueCacheEntry, escapeConfigValue, isCommandConfigValue, resolveConfigValue } from "./resolve-config-value.ts";
+import {
+	clearConfigValueCacheEntry,
+	escapeConfigValue,
+	isCommandConfigValue,
+	resolveConfigValue,
+} from "./resolve-config-value.ts";
 
 type AuthStorageData = Record<string, Credential>;
 
