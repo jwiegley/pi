@@ -14,7 +14,6 @@ import {
 	awaitWithContext,
 	BACKGROUND_CONTEXT,
 	type Context,
-	withAbortSignal,
 	withoutAbortSignal,
 	withTelemetry,
 } from "../context/index.ts";
@@ -1163,7 +1162,8 @@ export class ChordHost<P extends Principal = Principal, R extends JsonValue = Js
 		if (this.#state !== "new") throw new Error("route: routes are declared before load");
 		if (this.#routes.has(Kind.kind)) throw new Error(`route: ${Kind.kind} is routed already`);
 		// The parent of the route's work: its `resolve`s and the holds and calls on its links, aborted when it closes.
-		const routing = withAbortSignal(this.#routing.signal, context);
+		// Keep resolver listeners ahead of admission cleanup even when Node flattens nested AbortSignal.any signals.
+		const { context: routing } = withLinkedAbortSignal(this.#routing.signal, context);
 		// A route calls `authorize` with the principals of holds on this host, `P`s, and addresses of `Kind`.
 		const route = new Route(
 			Kind as unknown as HostKind,

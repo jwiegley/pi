@@ -27,7 +27,9 @@ import { waitFor } from "../../wait-for.ts";
 import { Control, Reports, type WorkerBehaviour } from "../fixtures/workers/control.ts";
 import {
 	context,
-	ENTRY, type Fleet, EVENT_TEST, EVENT_WAIT,
+	ENTRY,
+	EVENT_TEST,
+	type Fleet,
 	fleet,
 	Notes,
 	Session,
@@ -890,7 +892,7 @@ describe("the rollout step (§4)", { timeout: EVENT_TEST }, () => {
 		await control.crash(1, context);
 		await until(() => stateOf(workers.state.value, "S3")?.status === "failed");
 		await label("v2");
-		await until(() => plugins.state.value.dirty.includes("notes"), EVENT_WAIT);
+		await until(() => plugins.state.value.dirty.includes("notes"));
 		const result = await plugins.rollout(
 			[workers.step("workers")],
 			await plugins.build(plugins.state.value.dirty, context),
@@ -932,7 +934,7 @@ describe("the rollout step (§4)", { timeout: EVENT_TEST }, () => {
 		const one = await server.get(Notes, { id: "S1" }, context);
 		const control = await server.get(Control, { id: "S2" }, context);
 		await label("v2");
-		await until(() => plugins.state.value.dirty.includes("notes"), EVENT_WAIT);
+		await until(() => plugins.state.value.dirty.includes("notes"));
 		const built = await plugins.build(plugins.state.value.dirty, context);
 		// Both workers block their event loops: their reloads wait; S1 is stopped meanwhile, S2 crashes before reading it.
 		const first = await server.get(Control, { id: "S1" }, context);
@@ -956,7 +958,7 @@ describe("the rollout step (§4)", { timeout: EVENT_TEST }, () => {
 	it("a worker starting during it gets the new set: a start after the rollout loads it", async () => {
 		const { server, workers, plugins, label } = await fleet();
 		await label("v2");
-		await until(() => plugins.state.value.dirty.includes("notes"), EVENT_WAIT);
+		await until(() => plugins.state.value.dirty.includes("notes"));
 		await plugins.rollout(
 			[workers.step("workers")],
 			await plugins.build(plugins.state.value.dirty, context),
@@ -972,7 +974,7 @@ describe("the rollout step (§4)", { timeout: EVENT_TEST }, () => {
 		const control = await server.get(Control, { id: "S1" }, context);
 		const notes = await server.get(Notes, { id: "S1" }, context);
 		await label("v2");
-		await until(() => plugins.state.value.dirty.includes("notes"), EVENT_WAIT);
+		await until(() => plugins.state.value.dirty.includes("notes"));
 		const built = await plugins.build(plugins.state.value.dirty, context);
 		await control.block(300, context);
 		await new Promise((resolve) => setTimeout(resolve, 50));
@@ -984,7 +986,7 @@ describe("the rollout step (§4)", { timeout: EVENT_TEST }, () => {
 		expect(listed(first.steps[0]!.hosts)).toEqual([["session|S1", "stop waiting"]]);
 		expect(plugins.state.value.dirty).toEqual(["notes"]);
 		await label("v3");
-		await until(() => plugins.state.value.dirty.includes("notes"), EVENT_WAIT);
+		await until(() => plugins.state.value.dirty.includes("notes"));
 		const next = await plugins.rollout([step], await plugins.build(plugins.state.value.dirty, context), context);
 		expect(listed(next.steps[0]!.hosts)).toEqual([["session|S1", { added: [], changed: ["notes"], removed: [] }]]);
 		await until(() => notes.label.value === "S1 v3");
@@ -1692,7 +1694,7 @@ describe("fix round 1", { timeout: EVENT_TEST }, () => {
 		const { server, workers, plugins, label } = await fleet();
 		const control = await server.get(Control, { id: "S1" }, context);
 		await label("v2");
-		await until(() => plugins.state.value.dirty.length > 0, EVENT_WAIT);
+		await until(() => plugins.state.value.dirty.length > 0);
 		const built = await plugins.build(plugins.state.value.dirty, context);
 		const started = Date.now();
 		await control.blockThenCrash(600, context);
@@ -1719,7 +1721,7 @@ describe("fix round 1", { timeout: EVENT_TEST }, () => {
 			join(root, "notes", "label.ts"),
 			'throw new Error("evaluation failed");\nexport const label = "v2";\n',
 		);
-		await until(() => plugins.state.value.dirty.length > 0, EVENT_WAIT);
+		await until(() => plugins.state.value.dirty.length > 0);
 		const built = await plugins.build(plugins.state.value.dirty, context);
 		const failed = (result: { steps: readonly { hosts: readonly RolloutHost[] }[] }) => {
 			const [entry] = result.steps[0]!.hosts;

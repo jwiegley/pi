@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it } from "vitest";
+import { AuthStorage } from "../../../src/core/auth-storage.ts";
 import { createHarness, type Harness } from "../harness.ts";
 
 // Providers without an API key of their own, so only their stored credentials configure them.
@@ -20,10 +21,12 @@ describe("issue #12164 stored command key auth status", () => {
 	});
 
 	it("reports a stored key whose command fails as stored but not configured", async () => {
-		harness = await createHarness({ withConfiguredAuth: false, modelsJson: providersWithoutKeys });
+		const authStorage = AuthStorage.inMemory({
+			"failing-command": { type: "api_key", key: "!exit 1" },
+			"working-command": { type: "api_key", key: "!echo key" },
+		});
+		harness = await createHarness({ withConfiguredAuth: false, modelsJson: providersWithoutKeys, authStorage });
 		const runtime = harness.session.modelRuntime;
-		await harness.authStorage.modify("failing-command", async () => ({ type: "api_key", key: "!exit 1" }));
-		await harness.authStorage.modify("working-command", async () => ({ type: "api_key", key: "!echo key" }));
 		await runtime.refresh({ allowNetwork: false });
 
 		expect(runtime.getProviderAuthStatus("failing-command")).toEqual({ configured: false, source: "stored" });

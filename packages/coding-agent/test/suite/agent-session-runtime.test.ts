@@ -41,7 +41,8 @@ describe("AgentSessionRuntime characterization", () => {
 	async function createRuntimeForTest(
 		extensionFactory: ExtensionFactory,
 		options?: {
-			cwd?: string; sessionDir?: string;
+			cwd?: string;
+			sessionDir?: string;
 			bootstrapModel?: boolean;
 			bootstrapThinkingLevel?: boolean;
 			modelScope?: "empty" | "first";

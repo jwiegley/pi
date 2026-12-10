@@ -44,8 +44,8 @@ import type {
 	ToolDefinition,
 	ToolNamespace,
 	ToolRendererResolver,
-	UsageRecord,
 	ToolRendererWrapper,
+	UsageRecord,
 } from "./types.ts";
 
 const require = createRequire(import.meta.url);

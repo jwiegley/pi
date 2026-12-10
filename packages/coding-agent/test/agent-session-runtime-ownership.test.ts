@@ -15,6 +15,7 @@ function createManager(overrides: Partial<SessionManager> = {}): SessionManager 
 	return {
 		close: vi.fn(),
 		createBranchedSession: vi.fn(() => "/tmp/forked.jsonl"),
+		getCustomSessionDir: vi.fn(() => undefined),
 		getCwd: vi.fn(() => process.cwd()),
 		getSessionFile: vi.fn(() => "/tmp/candidate.jsonl"),
 		...overrides,

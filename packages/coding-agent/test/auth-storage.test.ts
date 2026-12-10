@@ -43,8 +43,8 @@ describe("AuthStorage", () => {
 		expect(await storage.read("anthropic")).toEqual({ type: "api_key", key: "command-key" });
 	});
 
-	// Regression test for #12164: a failed command stays cached until the key is saved again.
-	test("runs a command-backed key again after it is saved", async () => {
+	// Upstream #12164 intersects the fork's literal-write policy: saving must not rerun the command.
+	test("stores a previously command-backed key literally when saved through the credential API", async () => {
 		const name = `PI_TEST_AUTH_STORAGE_COMMAND_${Date.now()}`;
 		const credential = { type: "api_key" as const, key: `!printenv ${name}` };
 		writeAuthJson({ anthropic: credential });
@@ -55,7 +55,7 @@ describe("AuthStorage", () => {
 			expect(await storage.read("anthropic")).toEqual({ type: "api_key", key: undefined });
 
 			await storage.modify("anthropic", async () => credential);
-			expect(await storage.read("anthropic")).toEqual({ type: "api_key", key: "command-key" });
+			expect(await storage.read("anthropic")).toEqual({ type: "api_key", key: credential.key });
 		} finally {
 			delete process.env[name];
 		}

@@ -458,9 +458,9 @@ describe("rollout", { timeout: EVENT_TEST }, () => {
 			timeout: EVENT_WAIT,
 		});
 		const crashed: RolloutHost[] = [
-		{ kind: "reloaded", host: "session|S1", report: report([]) },
-		{ kind: "failed", host: "session|S2", error: new Error("crashed") },
-	];
+			{ kind: "reloaded", host: "session|S1", report: report([]) },
+			{ kind: "failed", host: "session|S2", error: new Error("crashed") },
+		];
 		const result = await plugins.rollout(
 			[step("workers", [], { hosts: crashed })],
 			await plugins.build(["a"], context),
