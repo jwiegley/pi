@@ -176,9 +176,9 @@ export type {
 	SetLabelHandler,
 	SetModelHandler,
 	SetThinkingLevelHandler,
-	SystemPromptModel,
 	// Tools
 	StockToolRenderers,
+	SystemPromptModel,
 	TaskTurnHandle,
 	TaskTurnResult,
 	TerminalInputHandler,
