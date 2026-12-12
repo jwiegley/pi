@@ -99,7 +99,7 @@ function detectMiss(
  * usage entries record it, so configured and served IDs spelled differently
  * (e.g. "claude-opus-5.5" vs "claude-opus-5-5") do not read as a model switch.
  */
-function servedModelKey(message: AssistantMessage): string {
+function servedModelKey(message: Pick<AssistantMessage, "provider" | "model" | "responseModel">): string {
 	return `${message.provider}/${message.responseModel ?? message.model}`;
 }
 
