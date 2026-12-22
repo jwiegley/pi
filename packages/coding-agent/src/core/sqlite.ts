@@ -66,7 +66,7 @@ function runtimeDatabaseClass() {
 	return databaseClass;
 }
 
-const RuntimeDatabase = runtimeDatabaseClass();
+let runtimeDatabase: ReturnType<typeof runtimeDatabaseClass> | undefined;
 
 class CompatibleStatement implements StatementSync {
 	private readonly statement: RuntimeStatement;
@@ -101,7 +101,8 @@ class CompatibleDatabase implements DatabaseSync {
 	private databaseClosed = false;
 
 	constructor(location: string) {
-		const database: unknown = Reflect.construct(RuntimeDatabase, [location]);
+		runtimeDatabase ??= runtimeDatabaseClass();
+		const database: unknown = Reflect.construct(runtimeDatabase, [location]);
 		if (!isRuntimeDatabase(database)) throw new Error("The synchronous SQLite database has an invalid shape");
 		this.database = database;
 	}
